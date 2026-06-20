@@ -1,0 +1,65 @@
+import pandas as pd
+import numpy as np
+
+# ── WHO annual mean limits ────────────────────────────────────────────────────
+WHO_LIMITS = {
+    "pm10_mean":   15.0,   # µg/m³  (WHO 2021 guideline)
+    "o3_mean":    100.0,   # µg/m³  (WHO 8-hour peak-season guideline)
+    "weekly_mean": 15.0,   # re-uses PM10 limit; adjust if this column is O3
+}
+
+# ── Load data ─────────────────────────────────────────────────────────────────
+INPUT_FILE  = "FINAL_polygon_environment_health_panel_population_age.csv"
+OUTPUT_FILE = "output_hazard_scaled.csv"
+
+df = pd.read_csv(INPUT_FILE)
+
+print(f"Loaded {len(df):,} rows.  Columns: {list(df.columns)}\n")
+
+# ── Step 1: log-ratios ────────────────────────────────────────────────────────
+# log(value / limit)
+#   > 0  →  above WHO limit  (higher pollution)
+#   = 0  →  exactly at limit
+#   < 0  →  below WHO limit  (cleaner air)
+#
+# Values ≤ 0 are replaced with NaN before taking the log (can't log zero/neg).
+
+for col, limit in WHO_LIMITS.items():
+    if col not in df.columns:
+        print(f"  [SKIP] Column '{col}' not found in file.")
+        continue
+
+    log_col = f"{col}_log_ratio"
+    safe    = df[col].clip(lower=1e-9)          # guard against 0 / negatives
+    df[log_col] = np.log(safe / limit)
+    print(f"  {col:>12}  →  {log_col}  (limit = {limit})")
+
+print()
+
+# ── Step 2: min-max scaling to [0, 1] ────────────────────────────────────────
+log_ratio_cols = [c for c in df.columns if c.endswith("_log_ratio")]
+
+for col in log_ratio_cols:
+    scaled_col = col.replace("_log_ratio", "_scaled")
+    col_min = df[col].min()
+    col_max = df[col].max()
+
+    if col_max == col_min:                       # constant column → all 0.5
+        df[scaled_col] = 0.5
+        print(f"  {col} is constant → {scaled_col} set to 0.5")
+    else:
+        df[scaled_col] = (df[col] - col_min) / (col_max - col_min)
+        print(f"  {col:>30}  →  {scaled_col}  "
+              f"[min={col_min:.3f}, max={col_max:.3f}]")
+
+print()
+
+# ── Step 3: summary stats ─────────────────────────────────────────────────────
+scaled_cols = [c for c in df.columns if c.endswith("_scaled")]
+print("Scaled column summary:")
+print(df[scaled_cols].describe().round(4).to_string())
+print()
+
+# ── Step 4: save ──────────────────────────────────────────────────────────────
+df.to_csv(OUTPUT_FILE, index=False)
+print(f"Saved enriched CSV to: {OUTPUT_FILE}")
